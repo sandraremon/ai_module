@@ -1,19 +1,97 @@
-
+departments = [
+    {
+        "department_id": "D001",
+        "department_name": "IT"
+    },
+    {
+        "department_id": "D002",
+        "department_name": "Human Resources"
+    },
+    {
+        "department_id": "D003",
+        "department_name": "Finance"
+    }
+]
+employees = [
+    {
+        "employee_id": "E001",
+        "employee_name": "Ahmed Ali",
+        "department_id": "D001"
+    },
+    {
+        "employee_id": "E002",
+        "employee_name": "Sara Mohamed",
+        "department_id": "D002"
+    },
+    {
+        "employee_id": "E003",
+        "employee_name": "Omar Hassan",
+        "department_id": "D003"
+    },
+    {
+        "employee_id": "E004",
+        "employee_name": "Mona Ibrahim",
+        "department_id": "D002"
+    }
+]
+project = {
+    "project_id": "P001",
+    "project_summary": "Develop an HR Management System",
+    "departments_involved": ["D001", "D002", "D003"]
+}
 
 import os
 from dotenv import load_dotenv
 from typing import Optional, Literal
 from pydantic import BaseModel, Field
 from langchain_google_genai import ChatGoogleGenerativeAI #to chat with the model
+from google.cloud import firestore
+from langchain_google_firestore import FirestoreLoader
 
 # Load environment variables from the .env file
 load_dotenv()
+#loading data from database
+# 1. Initialize Firestore client (uses default credentials)
+db = firestore.Client(project=os.getenv("Project_ID"))
+
+def get_project_context(project_id: str):
+
+    # Retrieve project document
+    project_ref = db.collection("projects").document(project_id)
+
+    project_doc = project_ref.get()
+
+    if not project_doc.exists:
+        raise ValueError(
+            f"Project {project_id} does not exist"
+        )
+
+    project_data = project_doc.to_dict()
+
+    # Extract project information
+    project_summary = project_data.get(
+        "project_summary", ""
+    )
+
+    departments_involved = project_data.get(
+        "departments_involved", []
+    )
+
+    employees_involved = project_data.get(
+        "employees_involved", []
+    )
+
+    return {
+        "project_summary": project_summary,
+        "departments_involved": departments_involved,
+        "employees_involved": employees_involved
+    }
 
 # Initialize Gemini
 llm = ChatGoogleGenerativeAI(
     model="gemini-3.8-flash",
     google_api_key=os.getenv("GEMINI_API_KEY"),
-    temperature=0.5 #you need creativity
+    temperature=0.3 #you need some creativity but not so much
 )
 class Ticket(BaseModel):
     title: str = Field(
@@ -175,5 +253,104 @@ Analyze the following meeting minutes:
 
 chain=prompt|llm|output_parser
 
-#to be given its inputs
-result=chain.invoke({})
+# #to be given its inputs
+# result=chain.invoke({})
+
+def analyze_meeting(project_id: str, meeting_minutes: str):
+
+    # 1. Get project-specific information
+    project_context = get_project_context(project_id)
+
+    # 2. Inject project data into the prompt
+    result = chain.invoke({
+
+        "project_summary": project_context["project_summary"],
+
+        "departments_involved": project_context["departments_involved"],
+
+        "employees_involved": project_context["employees_involved"],
+
+        "meeting_minutes": meeting_minutes
+
+    })
+
+    return result
+
+def analyze_meeting(project_id: str, meeting_minutes: str):
+
+    # 1. Get project-specific information
+    project_context = get_project_context(project_id)
+
+    # 2. Inject project data into the prompt
+    result = chain.invoke({
+
+        "project_summary": project_context["project_summary"],
+
+        "departments_involved": project_context["departments_involved"],
+
+        "employees_involved": project_context["employees_involved"],
+
+        "meeting_minutes": meeting_minutes
+
+    })
+
+    return result
+
+
+# result = analyze_meeting(
+#     project_id="project_001",
+#     meeting_minutes="""
+#     Meeting Date: 25/11/2026
+
+#     Ahmed will complete the login system
+#     by 30/11/2026.
+
+#     Sara will prepare the HR requirements.
+#     This is a high priority task.
+#     """
+# )
+
+# print(result)
+
+
+department_ids = project["departments_involved"]
+
+project_employees = [
+    employee
+    for employee in employees
+    if employee["department_id"] in department_ids
+]
+
+department_map = {
+    department["department_id"]: department["department_name"]
+    for department in departments
+}
+
+project_departments = [
+    department_map[department_id]
+    for department_id in department_ids
+    if department_id in department_map
+]
+employees_involved = [
+    employee["employee_name"]
+    for employee in project_employees
+]
+
+departments_involved = project_departments
+
+meeting_minutes="""
+    Meeting Date: 25/11/2026
+
+    Ahmed will complete the login system
+    by 30/11/2026.
+
+    Sara will prepare the HR requirements.
+    This is a high priority task.
+    """
+
+result = chain.invoke({
+    "project_summary": project["project_summary"],
+    "departments_involved": departments_involved,
+    "employees_involved": employees_involved,
+    "meeting_minutes": meeting_minutes
+})
