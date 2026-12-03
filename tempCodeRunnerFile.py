@@ -256,45 +256,45 @@ chain=prompt|llm|output_parser
 # #to be given its inputs
 # result=chain.invoke({})
 
-def analyze_meeting(project_id: str, meeting_minutes: str):
+# def analyze_meeting(project_id: str, meeting_minutes: str):
 
-    # 1. Get project-specific information
-    project_context = get_project_context(project_id)
+#     # 1. Get project-specific information
+#     project_context = get_project_context(project_id)
 
-    # 2. Inject project data into the prompt
-    result = chain.invoke({
+#     # 2. Inject project data into the prompt
+#     result = chain.invoke({
 
-        "project_summary": project_context["project_summary"],
+#         "project_summary": project_context["project_summary"],
 
-        "departments_involved": project_context["departments_involved"],
+#         "departments_involved": project_context["departments_involved"],
 
-        "employees_involved": project_context["employees_involved"],
+#         "employees_involved": project_context["employees_involved"],
 
-        "meeting_minutes": meeting_minutes
+#         "meeting_minutes": meeting_minutes
 
-    })
+#     })
 
-    return result
+#     return result
 
-def analyze_meeting(project_id: str, meeting_minutes: str):
+# def analyze_meeting(project_id: str, meeting_minutes: str):
 
-    # 1. Get project-specific information
-    project_context = get_project_context(project_id)
+#     # 1. Get project-specific information
+#     project_context = get_project_context(project_id)
 
-    # 2. Inject project data into the prompt
-    result = chain.invoke({
+#     # 2. Inject project data into the prompt
+#     result = chain.invoke({
 
-        "project_summary": project_context["project_summary"],
+#         "project_summary": project_context["project_summary"],
 
-        "departments_involved": project_context["departments_involved"],
+#         "departments_involved": project_context["departments_involved"],
 
-        "employees_involved": project_context["employees_involved"],
+#         "employees_involved": project_context["employees_involved"],
 
-        "meeting_minutes": meeting_minutes
+#         "meeting_minutes": meeting_minutes
 
-    })
+#     })
 
-    return result
+#     return result
 
 
 # result = analyze_meeting(
@@ -354,3 +354,40 @@ result = chain.invoke({
     "employees_involved": employees_involved,
     "meeting_minutes": meeting_minutes
 })
+
+# #ex hardcoded
+# project_id = "project_001"
+
+# # Create meeting document
+# meeting_ref = (
+#     db.collection("projects")
+#     .document(project_id)
+#     .collection("meetings")
+#     .document()
+# )
+
+# # Save meeting information
+# meeting_ref.set({
+#     "meeting_summary": result.meeting.meeting_summary,
+#     "meeting_date": result.meeting.meeting_date,
+#     "created_at": firestore.SERVER_TIMESTAMP
+# })
+
+# # Save tickets
+# for ticket in result.tickets:
+
+#     ticket_ref = meeting_ref.collection("tickets").document()
+
+#     ticket_ref.set({
+#         "title": ticket.title,
+#         "description": ticket.description,
+#         "dueDate": ticket.dueDate,
+#         "assignedTo": ticket.assignedTo,
+#         "assignedBy": ticket.assignedBy,
+#         "department": ticket.department,
+#         "priority": ticket.priority,
+#         "status": "Pending",
+#         "created_at": firestore.SERVER_TIMESTAMP
+#     })
+
+# print("Meeting and tickets saved successfully!")

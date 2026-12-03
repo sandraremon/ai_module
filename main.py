@@ -1,98 +1,44 @@
-departments = [
-    {
-        "department_id": "D001",
-        "department_name": "IT"
-    },
-    {
-        "department_id": "D002",
-        "department_name": "Human Resources"
-    },
-    {
-        "department_id": "D003",
-        "department_name": "Finance"
-    }
-]
-employees = [
-    {
-        "employee_id": "E001",
-        "employee_name": "Ahmed Ali",
-        "department_id": "D001"
-    },
-    {
-        "employee_id": "E002",
-        "employee_name": "Sara Mohamed",
-        "department_id": "D002"
-    },
-    {
-        "employee_id": "E003",
-        "employee_name": "Omar Hassan",
-        "department_id": "D003"
-    },
-    {
-        "employee_id": "E004",
-        "employee_name": "Mona Ibrahim",
-        "department_id": "D002"
-    }
-]
-project = {
-    "project_id": "P001",
-    "project_summary": "Develop an HR Management System",
-    "departments_involved": ["D001", "D002", "D003"]
-}
-
+import logging
 import os
+from functools import lru_cache
+from typing import Annotated, Literal, Optional
+
 from dotenv import load_dotenv
-from typing import Optional, Literal
-from pydantic import BaseModel, Field
-from langchain_google_genai import ChatGoogleGenerativeAI #to chat with the model
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from google.api_core.exceptions import TooManyRequests
+from google.auth import exceptions as auth_errors
+from google.auth.transport.requests import Request
 from google.cloud import firestore
-from langchain_google_firestore import FirestoreLoader
+from google.oauth2 import id_token
+from langchain_core.output_parsers import JsonOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import BaseModel, Field, StringConstraints
 
-# Load environment variables from the .env file
 load_dotenv()
-#loading data from database
-# 1. Initialize Firestore client (uses default credentials)
-db = firestore.Client(project=os.getenv("Project_ID"))
+app = FastAPI(title="InSync meeting analysis")
+logger = logging.getLogger(__name__)
+bearer = HTTPBearer(auto_error=False)
 
-def get_project_context(project_id: str):
+DocumentId = Annotated[str, StringConstraints(
+    min_length=1, max_length=256, pattern=r"^[^/]+$",
+)]
 
-    # Retrieve project document
-    project_ref = db.collection("projects").document(project_id)
 
-    project_doc = project_ref.get()
+class AnalysisRequest(BaseModel):
+    orgId: DocumentId
+    projectId: DocumentId
+    transcript: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=100_000,
+    )]
 
-    if not project_doc.exists:
-        raise ValueError(
-            f"Project {project_id} does not exist"
-        )
 
-    project_data = project_doc.to_dict()
+class ProjectMember(BaseModel):
+    id: str
+    name: str
 
-    # Extract project information
-    project_summary = project_data.get(
-        "project_summary", ""
-    )
 
-    departments_involved = project_data.get(
-        "departments_involved", []
-    )
-
-    employees_involved = project_data.get(
-        "employees_involved", []
-    )
-
-    return {
-        "project_summary": project_summary,
-        "departments_involved": departments_involved,
-        "employees_involved": employees_involved
-    }
-
-# Initialize Gemini
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.8-flash",
-    google_api_key=os.getenv("GEMINI_API_KEY"),
-    temperature=0.3 #you need some creativity but not so much
-)
 class Ticket(BaseModel):
     title: str = Field(
         ...,
@@ -143,7 +89,7 @@ class Meeting(BaseModel):
         description="Meeting date in DD/MM/YY format. Return null if not mentioned."
     )
 
-
+#meeting analysis and meeting ticket
 class MeetingAnalysis(BaseModel):
     tickets: list[Ticket] = Field(
         default_factory=list,
@@ -152,17 +98,17 @@ class MeetingAnalysis(BaseModel):
 
     meeting: Meeting
 
+class ReviewTicket(Ticket):
+    assignedToId: str | None
 
 
-from langchain_core.output_parsers import JsonOutputParser
-
-output_parser = JsonOutputParser(
-    pydantic_object=MeetingAnalysis
-)
-
+class AnalysisResponse(BaseModel):
+    meeting: Meeting
+    tickets: list[ReviewTicket]
+    members: list[ProjectMember]
 
 
-from langchain_core.prompts import ChatPromptTemplate
+output_parser = JsonOutputParser(pydantic_object=MeetingAnalysis)
 
 prompt = ChatPromptTemplate.from_messages([
     (
@@ -179,6 +125,9 @@ Your responsibilities:
 
 PROJECT CONTEXT:
 
+Project Details:
+{project_details}
+
 Project Summary:
 {project_summary}
 
@@ -191,15 +140,14 @@ AVAILABLE PROJECT EMPLOYEES:
 IMPORTANT RULES:
 
 EMPLOYEE ASSIGNMENT:
-- Employees provided above are already filtered by the
-  departments involved in this project.
+- Employees provided above are members of this project.
 - You MUST assign employees only from this list.
 - Never invent employee names.
 - assignedTo must contain the exact employee name
   from the provided list.
 - If no valid assignee can be identified, return null.
 - Do not assign employees from departments outside
-  the provided project departments.
+  the provided project team.
 
 DEPARTMENT IDENTIFICATION:
 - Identify the department responsible for each task.
@@ -251,106 +199,144 @@ Analyze the following meeting minutes:
 )
 
 
-chain=prompt|llm|output_parser
-
-# #to be given its inputs
-# result=chain.invoke({})
-
-def analyze_meeting(project_id: str, meeting_minutes: str):
-
-    # 1. Get project-specific information
-    project_context = get_project_context(project_id)
-
-    # 2. Inject project data into the prompt
-    result = chain.invoke({
-
-        "project_summary": project_context["project_summary"],
-
-        "departments_involved": project_context["departments_involved"],
-
-        "employees_involved": project_context["employees_involved"],
-
-        "meeting_minutes": meeting_minutes
-
-    })
-
-    return result
-
-def analyze_meeting(project_id: str, meeting_minutes: str):
-
-    # 1. Get project-specific information
-    project_context = get_project_context(project_id)
-
-    # 2. Inject project data into the prompt
-    result = chain.invoke({
-
-        "project_summary": project_context["project_summary"],
-
-        "departments_involved": project_context["departments_involved"],
-
-        "employees_involved": project_context["employees_involved"],
-
-        "meeting_minutes": meeting_minutes
-
-    })
-
-    return result
+def get_project_id():
+    project_id = os.getenv("FIREBASE_PROJECT_ID") or os.getenv("Project_ID")
+    if not project_id:
+        raise HTTPException(503, "Firebase project is not configured.")
+    return project_id
 
 
-# result = analyze_meeting(
-#     project_id="project_001",
-#     meeting_minutes="""
-#     Meeting Date: 25/11/2026
-
-#     Ahmed will complete the login system
-#     by 30/11/2026.
-
-#     Sara will prepare the HR requirements.
-#     This is a high priority task.
-#     """
-# )
-
-# print(result)
+@lru_cache
+def get_db(project_id):
+    return firestore.Client(project=project_id)
 
 
-department_ids = project["departments_involved"]
+@lru_cache
+def get_chain():
+    llm = ChatGoogleGenerativeAI(
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        google_api_key=os.environ["GEMINI_API_KEY"],
+        transport="rest",
+        timeout=45,
+        max_retries=1,
+    )
+    return prompt | llm | output_parser
 
-project_employees = [
-    employee
-    for employee in employees
-    if employee["department_id"] in department_ids
-]
 
-department_map = {
-    department["department_id"]: department["department_name"]
-    for department in departments
-}
+def authenticate(credentials: Annotated[
+    HTTPAuthorizationCredentials | None, Depends(bearer)
+]) -> str:
+    if credentials is None:
+        raise HTTPException(401, "Sign in to analyze a meeting.")
+    project_id = get_project_id()
+    try:
+        claims = id_token.verify_firebase_token(
+            credentials.credentials, Request(), audience=project_id,
+        )
+    except auth_errors.TransportError:
+        raise HTTPException(503, "Firebase authentication is unavailable.") from None
+    except (ValueError, auth_errors.GoogleAuthError):
+        raise HTTPException(401, "Invalid Firebase session.") from None
 
-project_departments = [
-    department_map[department_id]
-    for department_id in department_ids
-    if department_id in department_map
-]
-employees_involved = [
-    employee["employee_name"]
-    for employee in project_employees
-]
+    uid = claims.get("sub")
+    if claims.get("iss") != f"https://securetoken.google.com/{project_id}" or not uid:
+        raise HTTPException(401, "Invalid Firebase session.")
+    return uid
 
-departments_involved = project_departments
 
-meeting_minutes="""
-    Meeting Date: 25/11/2026
+def get_project_context(db, request: AnalysisRequest, uid: str):
+    users = db.collection("users")
+    user = users.document(uid).get().to_dict() or {}
+    if user.get("orgId") != request.orgId:
+        raise HTTPException(403, "You do not have access to this organization.")
 
-    Ahmed will complete the login system
-    by 30/11/2026.
+    org = db.collection("organizations").document(request.orgId)
+    ref = org.collection("projects").document(request.projectId)
+    project = ref.get().to_dict()
+    if project is None:
+        raise HTTPException(404, "Project not found.")
 
-    Sara will prepare the HR requirements.
-    This is a high priority task.
-    """
+    member_ids = project.get("memberIds") or []
+    department_id = project.get("depId")
+    role = user.get("role")
+    if not (
+        role == "orgAdmin"
+        or (role == "depHead" and department_id and user.get("depId") == department_id)
+        or uid in member_ids
+    ):
+        raise HTTPException(403, "You do not have access to this project.")
 
-result = chain.invoke({
-    "project_summary": project["project_summary"],
-    "departments_involved": departments_involved,
-    "employees_involved": employees_involved,
-    "meeting_minutes": meeting_minutes
-})
+    members = []
+    member_refs = [users.document(member_id) for member_id in set(member_ids)]
+    for snapshot in db.get_all(member_refs) if member_refs else ():
+        member = snapshot.to_dict() if snapshot else None
+        if not member:
+            continue
+        if member.get("orgId") == request.orgId and member.get("name"):
+            members.append(ProjectMember(id=snapshot.id, name=member["name"]))
+    members.sort(key=lambda member: (member.name.casefold(), member.id))
+
+    department = (
+        org.collection("departments").document(department_id).get().to_dict() or {}
+        if department_id else {}
+    )
+    recent_meetings = ref.collection("meetings").order_by(
+        "creationDate", direction=firestore.Query.DESCENDING,
+    ).limit(3).stream()
+    summaries = [project.get("projectSummary") or ""]
+    summaries.extend(meeting.to_dict().get("summary") or "" for meeting in recent_meetings)
+    context = {
+        "project_details": "\n".join(
+            (project.get("name") or "", project.get("description") or ""),
+        ),
+        "project_summary": "\n".join(filter(None, summaries)),
+        "departments_involved": [department["name"]] if department.get("name") else [],
+        "employees_involved": [member.name for member in members],
+        "meeting_minutes": request.transcript,
+    }
+    return context, members
+
+
+@app.post("/meetings/analyze", response_model=AnalysisResponse)
+def analyze_meeting(request: AnalysisRequest, uid: Annotated[str, Depends(authenticate)]):
+    try:
+        context, members = get_project_context(get_db(get_project_id()), request, uid)
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error("Firestore context lookup failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not read project context from Firestore.") from None
+
+    try:
+        result = MeetingAnalysis.model_validate(get_chain().invoke(context))
+    except TooManyRequests:
+        raise HTTPException(429, "Gemini quota is currently exhausted.") from None
+    except Exception as error:
+        logger.error("Meeting analysis failed (%s)", type(error).__name__)
+        raise HTTPException(502, "Could not generate a meeting review.") from None
+
+    members_by_name = {}
+    for member in members:
+        name = member.name.strip().casefold()
+        members_by_name[name] = member.id if name not in members_by_name else None
+    tickets = [
+        ReviewTicket(
+            **ticket.model_dump(),
+            assignedToId=members_by_name.get((ticket.assignedTo or "").strip().casefold()),
+        )
+        for ticket in result.tickets
+    ]
+    return AnalysisResponse(meeting=result.meeting, tickets=tickets, members=members)
+
+
+
+@app.get("/me")
+def get_user_info(uid: Annotated[str, Depends(authenticate)]):
+    try:
+        user = get_db(get_project_id()).collection("users").document(uid).get().to_dict()
+    except Exception as error:
+        logger.error("Firestore user lookup failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Could not read user info from Firestore.") from None
+    if not user:
+        raise HTTPException(404, "User not found.")
+    return {"id": uid, "name": user.get("name"), "email": user.get("email")}
